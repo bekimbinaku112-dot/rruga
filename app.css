@@ -15,7 +15,7 @@
 @media (prefers-color-scheme:dark){
   :root{
     --bg:#0C0F10; --card:#161A1C; --ink:#EDF0EE; --muted:#9AA4A1; --line:#272D30;
-    --accent:#5C88FF; --accent-ink:#06102B; --accent-soft:#17234A;
+    --accent:#4D7BFF; --accent-ink:#FFFFFF; --accent-soft:#17234A;
     --ok:#3CC27D; --ok-soft:#102A1C; --warn:#E5AB3C; --warn-soft:#2E220C; --bad:#FF6F62; --bad-soft:#36130F;
     --shadow:none;
   }
@@ -46,7 +46,7 @@ small{font-size:13px}
 #topinfo{font-size:13.5px;font-weight:700;color:var(--muted)}
 main{padding:calc(var(--top) + var(--sat)) 0 calc(var(--tabs) + var(--sab) + 18px)}
 .tabs{position:fixed;left:0;right:0;bottom:0;z-index:500;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));height:calc(var(--tabs) + var(--sab));padding-bottom:var(--sab);background:var(--card);border-top:1px solid var(--line)}
-.tabs button{appearance:none;border:0;background:none;color:var(--muted);font:600 11.5px/1.1 inherit;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;cursor:pointer}
+.tabs button{appearance:none;border:0;background:none;color:var(--muted);font-family:inherit;font-size:11.5px;font-weight:600;line-height:1.1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;cursor:pointer}
 .tabs button.on{color:var(--accent)}
 .tabs button:focus-visible{outline:2px solid var(--accent);outline-offset:-4px;border-radius:10px}
 
@@ -59,11 +59,15 @@ main{padding:calc(var(--top) + var(--sat)) 0 calc(var(--tabs) + var(--sab) + 18p
 .card{background:var(--card);border:1px solid var(--line);border-radius:var(--r);box-shadow:var(--shadow);padding:16px}
 .card h3{margin-bottom:6px}
 .cardh{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:4px}
+.srow{display:grid;grid-template-columns:40px minmax(0,1fr) auto;gap:12px;align-items:center;padding:11px 0;border-top:1px solid var(--line)}
+.srow .st b{display:block;font-size:15.5px}
+.srow .st small{display:block;margin-top:1px}
+.srow.done .st b{color:var(--muted)}
 .hero .steps{margin:16px 0 0;padding-left:20px;color:var(--muted);font-size:14.5px}
 .hero .steps li{margin:4px 0}
 
 /* Butonat */
-.btn{appearance:none;border:1px solid var(--line);background:var(--card);color:var(--ink);font:650 15px/1.1 inherit;min-height:46px;padding:0 14px;border-radius:12px;display:inline-flex;align-items:center;justify-content:center;gap:8px;cursor:pointer;text-decoration:none;text-align:center;user-select:none;-webkit-user-select:none}
+.btn{appearance:none;border:1px solid var(--line);background:var(--card);color:var(--ink);font-family:inherit;font-size:15px;font-weight:650;line-height:1.1;min-height:46px;padding:0 14px;border-radius:12px;display:inline-flex;align-items:center;justify-content:center;gap:8px;cursor:pointer;text-decoration:none;text-align:center;user-select:none;-webkit-user-select:none}
 .btn:active{transform:scale(.985)}
 .btn:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
 .btn:disabled{opacity:.45;pointer-events:none}
@@ -82,7 +86,7 @@ main{padding:calc(var(--top) + var(--sat)) 0 calc(var(--tabs) + var(--sab) + 18p
 .acts{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
 
 /* Fushat */
-input,select,textarea{font:16px/1.3 inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:11px;min-height:46px;width:100%;padding:11px 12px}
+input,select,textarea{font-family:inherit;font-size:16px;line-height:1.3;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:11px;min-height:46px;width:100%;padding:11px 12px}
 textarea{min-height:80px;resize:vertical}
 input:focus,select:focus,textarea:focus{outline:2px solid var(--accent);outline-offset:0;border-color:transparent}
 label.f{display:block;font-size:13px;font-weight:700;color:var(--muted);margin:14px 0 6px}
@@ -133,6 +137,7 @@ details summary{cursor:pointer;font-weight:700;color:var(--muted);padding:8px 0}
 .num.done{background:var(--ok);color:#fff}
 .num.skip{background:var(--muted);color:var(--card)}
 .num.none{background:var(--bad-soft);color:var(--bad)}
+.num.pend{background:var(--accent-soft);color:var(--accent)}
 .num.big{width:56px;height:56px;font-size:25px;flex:none}
 
 /* Ndalesa e radhës */
@@ -188,7 +193,7 @@ table.inv tr.tot td{font-weight:850;border-bottom:0}
 .toast.ok{background:#0F5E37}
 .toast.err{background:#8E241C}
 .toast.warn{background:#6B4700}
-.toast .tbtn{appearance:none;border:0;background:rgba(255,255,255,.18);color:#fff;font:800 14px inherit;padding:9px 12px;border-radius:10px;cursor:pointer}
+.toast .tbtn{appearance:none;border:0;background:rgba(255,255,255,.18);color:#fff;font-family:inherit;font-size:14px;font-weight:800;padding:9px 12px;border-radius:10px;cursor:pointer}
 
 /* Pritja */
 .busy{position:fixed;inset:0;z-index:2500;background:rgba(6,9,10,.55);display:grid;place-items:center;padding:24px}

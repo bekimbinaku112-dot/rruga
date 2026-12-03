@@ -1,5 +1,5 @@
 /* Rruga — service worker: app-i hapet edhe pa internet; pllakat e hartës ruhen për përdorim offline. */
-const V = 'rruga-1.0.2';
+const V = 'rruga-1.0.3b';
 const TILES = 'rruga-tiles';
 const SHELL = ['./', './index.html', './app.css', './app.js', './manifest.webmanifest', './leaflet.js', './leaflet.css', './icon-192.png', './icon-512.png', './apple-touch-icon.png'];
 

@@ -2,7 +2,7 @@
    Gjithçka ruhet vetëm në këtë telefon (localStorage). Çelësat dërgohen vetëm te Google (Gemini) dhe OpenRouteService. */
 (() => {
 'use strict';
-const VERSION = '1.0.2';
+const VERSION = '1.0.3';
 
 /* ---------------- Ndihmës ---------------- */
 const $ = (s, r = document) => r.querySelector(s);
@@ -258,7 +258,7 @@ function ask(title, text, okLabel = 'Po', cancelLabel = 'Anulo', danger = false)
 }
 function errText(e) {
   const m = String(e?.message || e || 'Gabim i panjohur');
-  if (e?.status === 408 && /Gemini|generativelanguage/i.test(String(e?.src || ''))) return 'Gemini nuk u përgjigj në kohë. Provo përsëri pas pak.';
+  if (e?.attempts?.length && e?.status === 408) return 'Modelet e Gemini nuk u përgjigjën në kohë — zakonisht janë të mbingarkuara për pak minuta. Provo përsëri.';
   if (e?.status === 503 || /high demand|overloaded|UNAVAILABLE/i.test(m)) return 'Modelet e Gemini janë të mbingarkuara për momentin (te Google). Provo përsëri pas 1–2 minutash.';
   if (e?.status === 429 || /quota|RESOURCE_EXHAUSTED|rate limit/i.test(m)) return 'U arrit kufiri falas i Gemini për momentin. Provo pas 1–2 minutash ose zgjidh një model tjetër te Cilësimet.';
   if (e?.status === 404 || /is not found|not supported for generateContent/i.test(m)) return S.geminiModel ? `Modeli "${S.geminiModel}" nuk punon me këtë çelës. Te Cilësimet zgjidh “Automatik”.` : 'Asnjë model i Gemini nuk u gjet për këtë çelës. Te Cilësimet shtyp butonin e modeleve.';
@@ -267,7 +267,8 @@ function errText(e) {
   return m;
 }
 function showError(title, e, retry) {
-  openSheet(title, `<p class="lead">${esc(errText(e))}</p><div class="row end"><button class="btn" data-a="c">Mbyll</button>${retry ? '<button class="btn pri" data-a="r">Provo përsëri</button>' : ''}</div>`, body => {
+  const det = e?.attempts?.length ? `<div class="note warn">${ic('warn')}<div><b>Modelet që u provuan:</b><br>${e.attempts.map(esc).join('<br>')}</div></div>` : '';
+  openSheet(title, `<p class="lead">${esc(errText(e))}</p>${det}<div class="row end mt"><button class="btn" data-a="c">Mbyll</button>${retry ? '<button class="btn pri" data-a="r">Provo përsëri</button>' : ''}</div>`, body => {
     body.querySelector('[data-a=c]').onclick = closeSheet;
     if (retry) body.querySelector('[data-a=r]').onclick = () => { closeSheet(); retry(); };
   });
@@ -314,7 +315,7 @@ function parseLooseJSON(t) {
   throw new Error('Përgjigja e AI-së nuk u kuptua. Provo përsëri ose me një foto më të qartë.');
 }
 /* Modelet provohen me radhë: nëse njëri është i zënë (503), pa kuotë (429) ose s'ekziston (404), kalohet te tjetri. */
-const MODEL_PREF = ['gemini-flash-latest', 'gemini-3.8-flash', 'gemini-3.7-flash', 'gemini-3.6-flash', 'gemini-3.5-flash', 'gemini-3-flash-preview', 'gemini-flash-lite-latest', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-4-hydrogen'];
+const MODEL_PREF = ['gemini-flash-latest', 'gemini-flash-lite-latest', 'gemini-3.8-flash', 'gemini-3.5-flash-lite', 'gemini-4-hydrogen', 'gemini-3.7-flash', 'gemini-3.1-flash-lite', 'gemini-3.5-flash'];
 let LAST_USED = '';
 function modelChain() {
   const avail = S.models?.length ? new Set(S.models) : null, chain = [];
@@ -322,16 +323,23 @@ function modelChain() {
   if (S.geminiModel) chain.push(S.geminiModel.replace(/^models\//, ''));
   add(S.lastModel); MODEL_PREF.forEach(add);
   if (!chain.length) chain.push('gemini-flash-latest');
-  return chain.slice(0, 5);
+  return chain.slice(0, 6);
+}
+let modelsTried = false;
+async function ensureModels() {
+  if (S.models?.length || modelsTried || !S.geminiKey) return;
+  modelsTried = true;
+  try { S.models = await listModels(); saveS(); } catch (e) { if ([400, 401, 403].includes(e.status)) throw e; }
 }
 async function gemini(parts, { json = true, web = false, timeout = 45000 } = {}) {
   if (!S.geminiKey) throw new Error('Mungon çelësi i Gemini. Vendose te Cilësimet.');
   const body = { contents: [{ role: 'user', parts }], generationConfig: { temperature: 0.1 } };
   if (json && !web) body.generationConfig.responseMimeType = 'application/json';
   if (web) body.tools = [{ google_search: {} }];
-  let last;
+  await ensureModels();
+  let last; const tried = [];
   for (const model of modelChain()) {
-    for (let attempt = 0; attempt < 2; attempt++) {
+    for (let attempt = 0; attempt < 1; attempt++) {
       try {
         const data = await fetchJSON(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
           method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': S.geminiKey }, body: JSON.stringify(body),
@@ -343,16 +351,16 @@ async function gemini(parts, { json = true, web = false, timeout = 45000 } = {})
         return json ? parseLooseJSON(text) : text;
       } catch (e) {
         last = e;
-        if (e.status === 503 && attempt === 0) { await sleep(800); continue; }
-        break;
+        tried.push(model + ': ' + (e.status === 503 ? 'i zënë (503)' : e.status === 408 ? 'nuk u përgjigj' : e.status === 429 ? 'pa kuotë (429)' : e.status === 404 ? 's’ekziston (404)' : (e.status || '') + ' ' + String(e.message).slice(0, 60)));
       }
     }
-    if (![404, 408, 429, 500, 502, 503, 504].includes(last?.status)) throw last;
+    if (![404, 408, 429, 500, 502, 503, 504].includes(last?.status)) { last.attempts = tried; throw last; }
   }
+  if (last) last.attempts = tried;
   throw last;
 }
 async function listModels() {
-  const d = await fetchJSON('https://generativelanguage.googleapis.com/v1beta/models?pageSize=200', { headers: { 'x-goog-api-key': S.geminiKey } }, 20000);
+  const d = await fetchJSON('https://generativelanguage.googleapis.com/v1beta/models?pageSize=200', { headers: { 'x-goog-api-key': S.geminiKey } }, 12000);
   return (d?.models || [])
     .filter(m => (m.supportedGenerationMethods || []).includes('generateContent'))
     .map(m => m.name.replace(/^models\//, ''))
@@ -387,7 +395,7 @@ Rregulla:
 - "total" = shuma "Total" në fund të listës, nëse duket në këtë foto; përndryshe null.
 - Injoro kolonat "Përshkrim" dhe "Bruto".`;
 async function readListImage(img) {
-  return gemini([{ text: LIST_PROMPT }, { inlineData: { mimeType: img.mime, data: img.b64 } }], { json: true, timeout: 60000 });
+  return gemini([{ text: LIST_PROMPT }, { inlineData: { mimeType: img.mime, data: img.b64 } }], { json: true, timeout: 50000 });
 }
 async function askAI(s) {
   const prompt = `Jam shofer shpërndarjeje në Kosovë dhe duhet të gjej vendin e saktë të këtij klienti:
@@ -398,9 +406,9 @@ Thuaj çfarë biznesi është (emri tregtar që përdoret në tabelë ose në Go
 Kthe VETËM JSON: {"emri_tregtar":"","lloji":"","adresa":"","telefoni":"","lat":null,"lng":null,"kerkime":["",""],"besueshmeria":"e lartë|mesatare|e ulët","shpjegim":"1–2 fjali në shqip"}
 Rregulla: mos shpik koordinata ose numra telefoni — vendosi vetëm nëse i gjen me siguri, përndryshe null ose bosh. "kerkime" = 2–4 kërkime të shkurtra (emri tregtar + qyteti, rruga + qyteti).`;
   let web = !!S.aiWeb, res;
-  try { res = await gemini([{ text: prompt }], { json: true, web }); }
+  try { res = await gemini([{ text: prompt }], { json: true, web, timeout: 35000 }); }
   catch (e) {
-    if (web && e.status !== 429) { web = false; res = await gemini([{ text: prompt }], { json: true, web: false }); }
+    if (web && ![401, 403, 429].includes(e.status)) { web = false; res = await gemini([{ text: prompt }], { json: true, web: false, timeout: 35000 }); }
     else throw e;
   }
   res = res && typeof res === 'object' ? res : {};
@@ -855,16 +863,18 @@ function renderSot() {
   if (p === 'route' && nextStop()) { startWatch(); keepAwake(true); }
 }
 function viewStart() {
-  const notes = [];
-  if (!S.geminiKey) notes.push(`<div class="note warn">${ic('warn')}<div><b>Leximi i fotos kërkon çelësin falas të Gemini.</b> Vendose një herë te <a href="#" data-act="go" data-v="cil">Cilësimet</a>. Pa të, ndalesat mund t’i shtosh me dorë.</div></div>`);
-  if (!S.orsKey) notes.push(`<div class="note">${ic('route')}<div><b>Për distancat reale në rrugë</b> vendos çelësin falas të OpenRouteService te <a href="#" data-act="go" data-v="cil">Cilësimet</a>. Pa të, rruga renditet me distanca të përafërta.</div></div>`);
-  if (!BOOK.length) notes.push(`<div class="note">${ic('book')}<div><b>Libri i adresave është bosh.</b> Nëse ke skedarin fillestar, importoje te <a href="#" data-act="go" data-v="libri">Libri</a>. Përndryshe mbushet vetë që nga dita e parë.</div></div>`);
+  const steps = [
+    { done: !!S.geminiKey, t: 'Çelësi i Gemini', d: 'Për leximin e fotos dhe asistentin AI', attrs: 'data-act="go" data-v="cil"', btn: 'Vendose' },
+    { done: BOOK.length > 0, t: 'Libri i adresave', d: 'Importo skedarin fillestar (.json)', attrs: 'data-act="bookImport"', btn: 'Importo' },
+    { done: !!S.orsKey, t: 'Distancat reale në rrugë', d: 'Opsionale · OpenRouteService', attrs: 'data-act="go" data-v="cil"', btn: 'Vendose' },
+  ];
+  const n = steps.filter(x => x.done).length;
+  const setup = (S.geminiKey && BOOK.length) ? '' : `<div class="card mt"><div class="cardh"><h3>Përgatitja</h3><span class="chip">${n} nga 3</span></div>${steps.map(x => `<div class="srow ${x.done ? 'done' : ''}"><span class="num ${x.done ? 'done' : 'pend'}">${ic(x.done ? 'check' : 'plus')}</span><div class="st"><b>${x.t}</b><small class="muted">${x.d}</small></div>${x.done ? '' : `<button class="btn sm" ${x.attrs}>${x.btn}</button>`}</div>`).join('')}</div>`;
   return `<div class="hello"><p class="muted">${esc(fmtDate(todayISO()))}</p><h1>Lista e ditës</h1></div>
   <div class="card hero">
     <button class="btn pri big wide" data-act="pick" data-src="cam">${ic('camera')} Fotografo listën</button>
     <div class="grid2 mt"><button class="btn" data-act="pick" data-src="gal">${ic('image')} Nga galeria</button><button class="btn" data-act="addLine">${ic('plus')} Me dorë</button></div>
-    <ol class="steps"><li>Fotografo listën — të gjitha faqet, një nga një.</li><li>Kontrollo rreshtat dhe totalin.</li><li>App-i gjen adresat dhe i rendit ndalesat 1, 2, 3…</li></ol>
-  </div>${notes.join('')}`;
+  </div>${setup}`;
 }
 function viewReview() {
   const L = DAY.lines, sum = L.reduce((a, l) => a + (l.vlera || 0), 0), pt = DAY.printedTotal;
@@ -966,18 +976,18 @@ function openLocate(id) {
   openSheet('Gjej vendin', `<div class="ls-head"><b>${esc(s.title)}</b>${s.sub ? `<small>${esc(s.sub)}</small>` : ''}<small class="muted">${esc(s.city || 'Pa qytet')} · ${s.invoices.length} fatura · ${fmtEur(s.total)}</small></div>
   ${s.lat != null ? `<div class="note ok">${ic('check')}<div>Ka lokacion${s.verified ? '' : ' (pa konfirmuar)'}. Mund ta ndryshosh këtu poshtë.</div></div>` : ''}
   <div id="ls-book"></div>
-  <label class="f" for="ls-q">Kërko në hartë</label>
-  <div class="srch"><input id="ls-q" value="${esc(q)}" enterkeyhint="search" autocomplete="off"><button class="btn pri" id="ls-go" aria-label="Kërko">${ic('search')}</button></div>
   <div id="ls-res" class="res"></div>
-  <button class="btn wide mt" id="ls-ai">${ic('spark')} Pyet asistentin AI</button>
+  <div class="grid2 mt"><button class="btn pri" id="ls-ai">${ic('spark')} Pyet AI-në</button><a class="btn" href="${esc(gmSearchUrl(q))}" target="_blank" rel="noopener">${ic('map')} Google Maps</a></div>
   <div id="ls-ai-out"></div>
-  <div class="divider"><span>ose vendose vetë</span></div>
-  <div class="grid2"><a class="btn" href="${esc(gmSearchUrl(q))}" target="_blank" rel="noopener">${ic('map')} Google Maps</a><button class="btn" id="ls-pick">${ic('pin')} Zgjidh në hartë</button></div>
-  <label class="f" for="ls-paste">Ngjit koordinatat ose linkun e plotë</label>
-  <div class="srch"><input id="ls-paste" placeholder="p.sh. 42.2191, 20.7310" autocomplete="off"><button class="btn" id="ls-paste-ok">Ruaj</button></div>
-  <p class="hint">Në Google Maps mbaj gishtin mbi vend → kopjo numrat që dalin lart → ngjiti këtu.</p>
-  <button class="btn wide mt" id="ls-gps">${ic('target')} Jam te vendi — ruaje me GPS</button>
+  <div class="grid2 mt"><button class="btn" id="ls-gps">${ic('target')} Jam këtu</button><button class="btn" id="ls-pick">${ic('pin')} Në hartë</button></div>
   <div id="ls-map" class="minimap" hidden></div>
+  <details class="mt"><summary>Kërko me emër tjetër · ngjit koordinatat</summary>
+    <label class="f" for="ls-q">Kërko në hartë</label>
+    <div class="srch"><input id="ls-q" value="${esc(q)}" enterkeyhint="search" autocomplete="off"><button class="btn pri" id="ls-go" aria-label="Kërko">${ic('search')}</button></div>
+    <label class="f" for="ls-paste">Ngjit koordinatat nga Google Maps</label>
+    <div class="srch"><input id="ls-paste" placeholder="p.sh. 42.2191, 20.7310" autocomplete="off"><button class="btn" id="ls-paste-ok">Ruaj</button></div>
+    <p class="hint">Në Google Maps mbaj gishtin mbi vend → kopjo numrat që dalin lart → ngjiti këtu.</p>
+  </details>
   <details class="mt" ${s.phone || s.opens || s.notes ? 'open' : ''}><summary>Të dhëna shtesë</summary>
     <label class="f" for="ls-phone">Telefoni</label><input id="ls-phone" inputmode="tel" value="${esc(s.phone || '')}" autocomplete="off">
     <label class="f" for="ls-opens">Hapet në (p.sh. 10:00)</label><input id="ls-opens" value="${esc(s.opens || '')}" placeholder="—" autocomplete="off">
@@ -987,7 +997,7 @@ function openLocate(id) {
     const finish = msg => { toast(msg + ' — u ruajt në libër.', 'ok'); closeSheet(); render(); if (DAY?.route?.dirty && !DAY.route.order.includes(s.id)) toast('Shtyp “Rendit nga këtu” për ta futur në rrugë.'); };
     const preview = p => { if (!mm) mm = miniMap(body.querySelector('#ls-map'), p, 16, null); mm.map.setView([p.lat, p.lng], 16); mm.set(L.latLng(p.lat, p.lng)); };
     const renderResults = (list, el) => {
-      el.innerHTML = list.length ? list.map((r, k) => `<div class="res-row"><div class="st" data-k="${k}"><b>${esc(r.name || r.label || 'Pikë')}</b><small class="muted">${esc(shortLabel(r.label) || r.label || '')}${r.dist != null ? ' · ' + fmtKm(r.dist) + ' nga qendra' : ''} · ${esc(r.src)}</small></div><button class="btn sm" data-pick="${k}">Zgjidh</button></div>`).join('') : '<p class="empty">Asnjë rezultat. Provo një emër tjetër, asistentin AI ose Google Maps.</p>';
+      el.innerHTML = list.length ? `<label class="f">Sugjerime nga harta — prek emrin për ta parë</label>` + list.map((r, k) => `<div class="res-row"><div class="st" data-k="${k}"><b>${esc(r.name || r.label || 'Pikë')}</b><small class="muted">${esc(shortLabel(r.label) || r.label || '')}${r.dist != null ? ' · ' + fmtKm(r.dist) + ' nga qendra' : ''} · ${esc(r.src)}</small></div><button class="btn sm" data-pick="${k}">Zgjidh</button></div>`).join('') : '<p class="empty">Asnjë rezultat. Provo një emër tjetër, asistentin AI ose Google Maps.</p>';
       el.onclick = ev => {
         const pk = ev.target.closest('[data-pick]'), pv = ev.target.closest('[data-k]');
         if (pk) { const r = list[+pk.dataset.pick]; if (saveLocation(s, r, { verified: false })) finish('U zgjodh ' + (r.name || 'vendi')); }
@@ -1002,9 +1012,10 @@ function openLocate(id) {
     }
     const resEl = body.querySelector('#ls-res');
     if (s.geo?.length) renderResults(s.geo, resEl);
+    else if (Array.isArray(s.geo) && !bc.length) resEl.innerHTML = '<p class="empty">Harta falas (OpenStreetMap) nuk e njeh këtë emër. Provo “Pyet AI-në”, Google Maps, ose ruaje me GPS kur të jesh te vendi.</p>';
     const run = async () => {
       const v = body.querySelector('#ls-q').value.trim(); if (!v) return;
-      resEl.innerHTML = '<p class="empty">Po kërkoj…</p>';
+      resEl.innerHTML = '<p class="empty">Po kërkoj…</p>'; resEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
       try { const r = await geoSearch(v, s.city); if (body.isConnected) renderResults(r, resEl); } catch (e) { resEl.innerHTML = `<p class="empty">${esc(errText(e))}</p>`; }
     };
     body.querySelector('#ls-go').onclick = run;
@@ -1238,7 +1249,7 @@ function renderSettings() {
   const models = [...new Set([...(S.models || []), S.geminiModel].filter(Boolean))];
   $('#v-cil').innerHTML = `<div class="hello"><h1>Cilësimet</h1></div>
   <div class="card"><h3>Asistenti AI (Gemini)</h3><p class="hint">Lexon foton e listës dhe ndihmon me adresat. Çelësin e merr falas te aistudio.google.com → “Get API key”.</p>
-    <label class="f" for="st-gk">Çelësi i Gemini</label><div class="srch"><input id="st-gk" type="password" autocomplete="off" value="${esc(S.geminiKey)}" placeholder="AIza…"><button class="btn" data-act="toggleVis" data-for="st-gk">Shfaq</button></div>
+    <label class="f" for="st-gk">Çelësi i Gemini</label><div class="srch"><input id="st-gk" type="password" autocomplete="off" value="${esc(S.geminiKey)}" placeholder="AQ.… ose AIza…"><button class="btn" data-act="toggleVis" data-for="st-gk">Shfaq</button></div>
     <label class="f" for="st-gm">Modeli</label><div class="srch"><select id="st-gm"><option value="">Automatik — zgjedh vetë modelin e lirë</option>${models.map(m => `<option value="${esc(m)}" ${m === S.geminiModel ? 'selected' : ''}>${esc(m)}</option>`).join('')}</select><button class="btn" data-act="loadModels" aria-label="Ngarko modelet">${ic('refresh')}</button></div>
     <label class="chk"><input type="checkbox" id="st-web" ${S.aiWeb ? 'checked' : ''}> Lejo AI-në të kërkojë në internet për adresat (kur çelësi e lejon)</label>
     <button class="btn wide mt" data-act="testGemini">Testo çelësin e Gemini</button></div>
@@ -1258,10 +1269,10 @@ function renderSettings() {
     <button class="btn danger wide mt" data-act="wipe">Fshi të gjitha të dhënat</button></div>
   <p class="ver">Rruga v${VERSION}</p>`;
   const el = $('#v-cil'), on = (id, fn) => { const x = el.querySelector('#' + id); if (x) x.addEventListener('change', () => { fn(x); saveS(); }); };
-  on('st-gk', x => { S.geminiKey = x.value.trim(); });
+  on('st-gk', x => { const k = x.value.replace(/\s+/g, ''); x.value = k; if (k !== S.geminiKey) { S.geminiKey = k; S.models = []; S.lastModel = ''; modelsTried = false; saveS(); ensureModels().then(() => { if (VIEW === 'cil') renderSettings(); toast('Çelësi u ruajt.', 'ok'); }).catch(e => toast(errText(e), 'err')); } });
   on('st-gm', x => { S.geminiModel = x.value; });
   on('st-web', x => { S.aiWeb = x.checked; });
-  on('st-ok', x => { S.orsKey = x.value.trim(); });
+  on('st-ok', x => { S.orsKey = x.value.replace(/\s+/g, ''); x.value = S.orsKey; });
   on('st-dname', x => { S.depot.name = x.value.trim() || 'Nisja'; });
   on('st-ret', x => { S.returnToDepot = x.checked; });
   on('st-svc', x => { S.serviceMin = Math.max(0, Math.min(60, parseInt(x.value, 10) || 0)); x.value = S.serviceMin; });
@@ -1269,7 +1280,7 @@ function renderSettings() {
   on('st-wa', x => { S.waText = x.value; });
   el.querySelector('#st-nav').value = S.nav;
 }
-function syncKeys() { const g = $('#st-gk'), o = $('#st-ok'); if (g) S.geminiKey = g.value.trim(); if (o) S.orsKey = o.value.trim(); saveS(); }
+function syncKeys() { const g = $('#st-gk'), o = $('#st-ok'); if (g) { const k = g.value.replace(/\s+/g, ''); if (k !== S.geminiKey) { S.models = []; S.lastModel = ''; modelsTried = false; } S.geminiKey = k; } if (o) S.orsKey = o.value.replace(/\s+/g, ''); saveS(); }
 async function loadModels() {
   syncKeys(); if (!S.geminiKey) return toast('Vendos fillimisht çelësin e Gemini.', 'err');
   busy('Po ngarkoj modelet…');
@@ -1281,7 +1292,7 @@ async function testGemini() {
   busy('Po testoj Gemini…');
   try {
     if (!S.models?.length) { try { S.models = await listModels(); saveS(); } catch { /* */ } }
-    const r = await gemini([{ text: 'Përgjigju vetëm me JSON: {"ok":true}' }], { json: true, timeout: 20000 });
+    const r = await gemini([{ text: 'Përgjigju vetëm me JSON: {"ok":true}' }], { json: true, timeout: 15000 });
     unbusy(); renderSettings(); toast(`Gemini punon (${LAST_USED || S.geminiModel || 'automatik'}).`, 'ok');
   } catch (e) { unbusy(); showError('Testi i Gemini dështoi', e); }
 }
