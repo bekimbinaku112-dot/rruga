@@ -2,7 +2,7 @@
    Gjithçka ruhet vetëm në këtë telefon (localStorage). Çelësat dërgohen vetëm te Google (Gemini) dhe OpenRouteService. */
 (() => {
 'use strict';
-const VERSION = '1.0.1';
+const VERSION = '1.0.2';
 
 /* ---------------- Ndihmës ---------------- */
 const $ = (s, r = document) => r.querySelector(s);
@@ -258,6 +258,7 @@ function ask(title, text, okLabel = 'Po', cancelLabel = 'Anulo', danger = false)
 }
 function errText(e) {
   const m = String(e?.message || e || 'Gabim i panjohur');
+  if (e?.status === 408 && /Gemini|generativelanguage/i.test(String(e?.src || ''))) return 'Gemini nuk u përgjigj në kohë. Provo përsëri pas pak.';
   if (e?.status === 503 || /high demand|overloaded|UNAVAILABLE/i.test(m)) return 'Modelet e Gemini janë të mbingarkuara për momentin (te Google). Provo përsëri pas 1–2 minutash.';
   if (e?.status === 429 || /quota|RESOURCE_EXHAUSTED|rate limit/i.test(m)) return 'U arrit kufiri falas i Gemini për momentin. Provo pas 1–2 minutash ose zgjidh një model tjetër te Cilësimet.';
   if (e?.status === 404 || /is not found|not supported for generateContent/i.test(m)) return S.geminiModel ? `Modeli "${S.geminiModel}" nuk punon me këtë çelës. Te Cilësimet zgjidh “Automatik”.` : 'Asnjë model i Gemini nuk u gjet për këtë çelës. Te Cilësimet shtyp butonin e modeleve.';
@@ -297,7 +298,7 @@ async function fetchJSON(url, opts = {}, ms = 20000) {
     }
     return data;
   } catch (e) {
-    if (e.name === 'AbortError') throw new Error('Koha mbaroi — interneti është i dobët.');
+    if (e.name === 'AbortError') { const t = new Error('Koha mbaroi — interneti është i dobët ose shërbimi nuk po përgjigjet.'); t.status = 408; throw t; }
     throw e;
   } finally { clearTimeout(t); }
 }
@@ -323,7 +324,7 @@ function modelChain() {
   if (!chain.length) chain.push('gemini-flash-latest');
   return chain.slice(0, 5);
 }
-async function gemini(parts, { json = true, web = false } = {}) {
+async function gemini(parts, { json = true, web = false, timeout = 45000 } = {}) {
   if (!S.geminiKey) throw new Error('Mungon çelësi i Gemini. Vendose te Cilësimet.');
   const body = { contents: [{ role: 'user', parts }], generationConfig: { temperature: 0.1 } };
   if (json && !web) body.generationConfig.responseMimeType = 'application/json';
@@ -334,7 +335,7 @@ async function gemini(parts, { json = true, web = false } = {}) {
       try {
         const data = await fetchJSON(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
           method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': S.geminiKey }, body: JSON.stringify(body),
-        }, 90000);
+        }, timeout);
         const cand = data?.candidates?.[0];
         const text = (cand?.content?.parts || []).filter(p => !p.thought).map(p => p.text || '').join('').trim();
         if (!text) throw new Error('Gemini nuk ktheu përgjigje (' + (cand?.finishReason || data?.promptFeedback?.blockReason || 'bosh') + ').');
@@ -346,7 +347,7 @@ async function gemini(parts, { json = true, web = false } = {}) {
         break;
       }
     }
-    if (![404, 429, 500, 502, 503, 504].includes(last?.status)) throw last;
+    if (![404, 408, 429, 500, 502, 503, 504].includes(last?.status)) throw last;
   }
   throw last;
 }
@@ -386,7 +387,7 @@ Rregulla:
 - "total" = shuma "Total" në fund të listës, nëse duket në këtë foto; përndryshe null.
 - Injoro kolonat "Përshkrim" dhe "Bruto".`;
 async function readListImage(img) {
-  return gemini([{ text: LIST_PROMPT }, { inlineData: { mimeType: img.mime, data: img.b64 } }], { json: true });
+  return gemini([{ text: LIST_PROMPT }, { inlineData: { mimeType: img.mime, data: img.b64 } }], { json: true, timeout: 60000 });
 }
 async function askAI(s) {
   const prompt = `Jam shofer shpërndarjeje në Kosovë dhe duhet të gjej vendin e saktë të këtij klienti:
@@ -1280,7 +1281,7 @@ async function testGemini() {
   busy('Po testoj Gemini…');
   try {
     if (!S.models?.length) { try { S.models = await listModels(); saveS(); } catch { /* */ } }
-    const r = await gemini([{ text: 'Përgjigju vetëm me JSON: {"ok":true}' }], { json: true });
+    const r = await gemini([{ text: 'Përgjigju vetëm me JSON: {"ok":true}' }], { json: true, timeout: 20000 });
     unbusy(); renderSettings(); toast(`Gemini punon (${LAST_USED || S.geminiModel || 'automatik'}).`, 'ok');
   } catch (e) { unbusy(); showError('Testi i Gemini dështoi', e); }
 }
