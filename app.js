@@ -2,7 +2,7 @@
    Gjithçka ruhet vetëm në këtë telefon (localStorage). Çelësat dërgohen vetëm te Google (Gemini) dhe OpenRouteService. */
 (() => {
 'use strict';
-const VERSION = '1.0.0';
+const VERSION = '1.0.1';
 
 /* ---------------- Ndihmës ---------------- */
 const $ = (s, r = document) => r.querySelector(s);
@@ -258,8 +258,9 @@ function ask(title, text, okLabel = 'Po', cancelLabel = 'Anulo', danger = false)
 }
 function errText(e) {
   const m = String(e?.message || e || 'Gabim i panjohur');
+  if (e?.status === 503 || /high demand|overloaded|UNAVAILABLE/i.test(m)) return 'Modelet e Gemini janë të mbingarkuara për momentin (te Google). Provo përsëri pas 1–2 minutash.';
   if (e?.status === 429 || /quota|RESOURCE_EXHAUSTED|rate limit/i.test(m)) return 'U arrit kufiri falas i Gemini për momentin. Provo pas 1–2 minutash ose zgjidh një model tjetër te Cilësimet.';
-  if (e?.status === 404 || /is not found|not supported for generateContent/i.test(m)) return `Modeli "${S.geminiModel || 'gemini-flash-latest'}" nuk punon me këtë çelës. Te Cilësimet shtyp butonin e modeleve dhe zgjidh një tjetër.`;
+  if (e?.status === 404 || /is not found|not supported for generateContent/i.test(m)) return S.geminiModel ? `Modeli "${S.geminiModel}" nuk punon me këtë çelës. Te Cilësimet zgjidh “Automatik”.` : 'Asnjë model i Gemini nuk u gjet për këtë çelës. Te Cilësimet shtyp butonin e modeleve.';
   if ((e?.status === 400 && /API key/i.test(m)) || e?.status === 401 || (e?.status === 403 && /key|permission/i.test(m))) return 'Çelësi nuk pranohet. Kontrolloje te Cilësimet.';
   if (/Failed to fetch|NetworkError|Load failed|network/i.test(m)) return 'S’ka lidhje me internetin.';
   return m;
@@ -311,27 +312,41 @@ function parseLooseJSON(t) {
   if (c >= 0 && d > c) { try { return { rreshtat: JSON.parse(s.slice(c, d + 1)) }; } catch { /* */ } }
   throw new Error('Përgjigja e AI-së nuk u kuptua. Provo përsëri ose me një foto më të qartë.');
 }
+/* Modelet provohen me radhë: nëse njëri është i zënë (503), pa kuotë (429) ose s'ekziston (404), kalohet te tjetri. */
+const MODEL_PREF = ['gemini-flash-latest', 'gemini-3.8-flash', 'gemini-3.7-flash', 'gemini-3.6-flash', 'gemini-3.5-flash', 'gemini-3-flash-preview', 'gemini-flash-lite-latest', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-4-hydrogen'];
+let LAST_USED = '';
+function modelChain() {
+  const avail = S.models?.length ? new Set(S.models) : null, chain = [];
+  const add = m => { if (m && !chain.includes(m) && (!avail || avail.has(m))) chain.push(m); };
+  if (S.geminiModel) chain.push(S.geminiModel.replace(/^models\//, ''));
+  add(S.lastModel); MODEL_PREF.forEach(add);
+  if (!chain.length) chain.push('gemini-flash-latest');
+  return chain.slice(0, 5);
+}
 async function gemini(parts, { json = true, web = false } = {}) {
   if (!S.geminiKey) throw new Error('Mungon çelësi i Gemini. Vendose te Cilësimet.');
-  const model = (S.geminiModel || 'gemini-flash-latest').replace(/^models\//, '');
   const body = { contents: [{ role: 'user', parts }], generationConfig: { temperature: 0.1 } };
   if (json && !web) body.generationConfig.responseMimeType = 'application/json';
   if (web) body.tools = [{ google_search: {} }];
   let last;
-  for (let attempt = 0; attempt < 2; attempt++) {
-    try {
-      const data = await fetchJSON(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': S.geminiKey }, body: JSON.stringify(body),
-      }, 90000);
-      const cand = data?.candidates?.[0];
-      const text = (cand?.content?.parts || []).filter(p => !p.thought).map(p => p.text || '').join('').trim();
-      if (!text) throw new Error('Gemini nuk ktheu përgjigje (' + (cand?.finishReason || data?.promptFeedback?.blockReason || 'bosh') + ').');
-      return json ? parseLooseJSON(text) : text;
-    } catch (e) {
-      last = e;
-      if ([500, 502, 503, 504].includes(e.status)) { await sleep(1500); continue; }
-      throw e;
+  for (const model of modelChain()) {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const data = await fetchJSON(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': S.geminiKey }, body: JSON.stringify(body),
+        }, 90000);
+        const cand = data?.candidates?.[0];
+        const text = (cand?.content?.parts || []).filter(p => !p.thought).map(p => p.text || '').join('').trim();
+        if (!text) throw new Error('Gemini nuk ktheu përgjigje (' + (cand?.finishReason || data?.promptFeedback?.blockReason || 'bosh') + ').');
+        LAST_USED = model; if (S.lastModel !== model) { S.lastModel = model; saveS(); }
+        return json ? parseLooseJSON(text) : text;
+      } catch (e) {
+        last = e;
+        if (e.status === 503 && attempt === 0) { await sleep(800); continue; }
+        break;
+      }
     }
+    if (![404, 429, 500, 502, 503, 504].includes(last?.status)) throw last;
   }
   throw last;
 }
@@ -340,7 +355,7 @@ async function listModels() {
   return (d?.models || [])
     .filter(m => (m.supportedGenerationMethods || []).includes('generateContent'))
     .map(m => m.name.replace(/^models\//, ''))
-    .filter(id => !/(tts|image|live|embed|aqa|audio|veo|imagen|robotics|computer|learnlm|gemma|native|nano)/i.test(id));
+    .filter(id => !/(tts|image|live|embed|aqa|audio|veo|imagen|robotics|computer|learnlm|gemma|native|nano|lyria|antigravity|deep-research|transcribe|customtools)/i.test(id));
 }
 function pickDefaultModel(ids) {
   for (const p of [/^gemini-flash-latest$/, /^gemini-flash-lite-latest$/, /hydrogen/, /flash(?!-lite)/, /flash-lite/, /^gemini/]) {
@@ -1223,7 +1238,7 @@ function renderSettings() {
   $('#v-cil').innerHTML = `<div class="hello"><h1>Cilësimet</h1></div>
   <div class="card"><h3>Asistenti AI (Gemini)</h3><p class="hint">Lexon foton e listës dhe ndihmon me adresat. Çelësin e merr falas te aistudio.google.com → “Get API key”.</p>
     <label class="f" for="st-gk">Çelësi i Gemini</label><div class="srch"><input id="st-gk" type="password" autocomplete="off" value="${esc(S.geminiKey)}" placeholder="AIza…"><button class="btn" data-act="toggleVis" data-for="st-gk">Shfaq</button></div>
-    <label class="f" for="st-gm">Modeli</label><div class="srch"><select id="st-gm"><option value="">Automatik (gemini-flash-latest)</option>${models.map(m => `<option value="${esc(m)}" ${m === S.geminiModel ? 'selected' : ''}>${esc(m)}</option>`).join('')}</select><button class="btn" data-act="loadModels" aria-label="Ngarko modelet">${ic('refresh')}</button></div>
+    <label class="f" for="st-gm">Modeli</label><div class="srch"><select id="st-gm"><option value="">Automatik — zgjedh vetë modelin e lirë</option>${models.map(m => `<option value="${esc(m)}" ${m === S.geminiModel ? 'selected' : ''}>${esc(m)}</option>`).join('')}</select><button class="btn" data-act="loadModels" aria-label="Ngarko modelet">${ic('refresh')}</button></div>
     <label class="chk"><input type="checkbox" id="st-web" ${S.aiWeb ? 'checked' : ''}> Lejo AI-në të kërkojë në internet për adresat (kur çelësi e lejon)</label>
     <button class="btn wide mt" data-act="testGemini">Testo çelësin e Gemini</button></div>
   <div class="card mt"><h3>Distancat në rrugë (OpenRouteService)</h3><p class="hint">Për kilometra dhe kohë reale. Çelësi falas: openrouteservice.org → Sign up → API Keys.</p>
@@ -1257,16 +1272,16 @@ function syncKeys() { const g = $('#st-gk'), o = $('#st-ok'); if (g) S.geminiKey
 async function loadModels() {
   syncKeys(); if (!S.geminiKey) return toast('Vendos fillimisht çelësin e Gemini.', 'err');
   busy('Po ngarkoj modelet…');
-  try { const ids = await listModels(); S.models = ids; if (!S.geminiModel || !ids.includes(S.geminiModel)) S.geminiModel = pickDefaultModel(ids); saveS(); unbusy(); renderSettings(); toast(`${ids.length} modele. U zgjodh: ${S.geminiModel}`, 'ok'); }
+  try { const ids = await listModels(); S.models = ids; if (S.geminiModel && !ids.includes(S.geminiModel)) S.geminiModel = ''; saveS(); unbusy(); renderSettings(); toast(`${ids.length} modele. Zgjedhja: ${S.geminiModel || 'automatike'}.`, 'ok'); }
   catch (e) { unbusy(); toast(errText(e), 'err'); }
 }
 async function testGemini() {
   syncKeys(); if (!S.geminiKey) return toast('Vendos fillimisht çelësin e Gemini.', 'err');
   busy('Po testoj Gemini…');
   try {
-    if (!S.models?.length) { try { const ids = await listModels(); S.models = ids; if (!S.geminiModel) S.geminiModel = pickDefaultModel(ids); saveS(); } catch { /* */ } }
+    if (!S.models?.length) { try { S.models = await listModels(); saveS(); } catch { /* */ } }
     const r = await gemini([{ text: 'Përgjigju vetëm me JSON: {"ok":true}' }], { json: true });
-    unbusy(); renderSettings(); toast(r?.ok ? `Gemini punon (${S.geminiModel || 'gemini-flash-latest'}).` : 'Gemini u përgjigj.', 'ok');
+    unbusy(); renderSettings(); toast(`Gemini punon (${LAST_USED || S.geminiModel || 'automatik'}).`, 'ok');
   } catch (e) { unbusy(); showError('Testi i Gemini dështoi', e); }
 }
 async function testOrs() {
