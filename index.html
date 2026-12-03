@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="sq">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Rruga</title>
+<meta name="description" content="Rruga — shpërndarja e porosive: lexon listën nga fotoja, gjen adresat dhe rendit rrugën më të shkurtër.">
+<meta name="theme-color" content="#FFFFFF" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#161A1C" media="(prefers-color-scheme: dark)">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Rruga">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png" type="image/png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="stylesheet" href="leaflet.css">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#1652F0"/><path d="M9 23.5h9.5a4 4 0 0 0 0-8h-5a4 4 0 0 1 0-8H23" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round"/><circle cx="9" cy="23.5" r="2.6" fill="#fff"/><circle cx="23" cy="7.5" r="2.6" fill="#fff"/></svg>
+    <span>Rruga</span>
+  </div>
+  <div id="topinfo"></div>
+</header>
+
+<main>
+  <section id="v-sot" class="view"></section>
+  <section id="v-harta" class="view map-view">
+    <div id="map"></div>
+    <div class="map-btns">
+      <button class="fab" data-act="mapFit" data-ic="route" aria-label="Shfaq gjithë rrugën"></button>
+      <button class="fab" data-act="mapMe" data-ic="target" aria-label="Ku jam unë"></button>
+    </div>
+    <div id="mapcard" class="mapcard"></div>
+  </section>
+  <section id="v-libri" class="view"></section>
+  <section id="v-ditari" class="view"></section>
+  <section id="v-cil" class="view"></section>
+</main>
+
+<nav class="tabs" aria-label="Menuja">
+  <button data-v="sot" data-ic="today">Sot</button>
+  <button data-v="harta" data-ic="map">Harta</button>
+  <button data-v="libri" data-ic="book">Libri</button>
+  <button data-v="ditari" data-ic="chart">Ditari</button>
+  <button data-v="cil" data-ic="gear">Cilësimet</button>
+</nav>
+
+<div id="sheet" class="sheet" hidden>
+  <div class="sheet-card" role="dialog" aria-modal="true" aria-labelledby="sheet-title">
+    <div class="sheet-head"><h2 id="sheet-title"></h2><button class="x" id="sheet-close" aria-label="Mbyll" data-ic="close"></button></div>
+    <div id="sheet-body"></div>
+  </div>
+</div>
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+<input type="file" id="f-cam" accept="image/*" capture="environment" hidden>
+<input type="file" id="f-gal" accept="image/*" multiple hidden>
+<input type="file" id="f-imp" accept="application/json,.json" hidden>
+<datalist id="cities"></datalist>
+
+<script src="leaflet.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
